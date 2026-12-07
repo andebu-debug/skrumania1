@@ -163,6 +163,13 @@ input[type=color]{width:100%;height:44px;border:0;border-radius:12px;background:
 @media (min-aspect-ratio:4/3){#hudCard{width:150px}#hint{bottom:calc(30px + env(safe-area-inset-bottom))}}
 @media (max-height:620px){.logo{margin-top:2vh}.ball3d{font-size:30px}}
 
+#cropCv{width:100%;max-width:300px;aspect-ratio:1;margin:0 auto;display:block;border-radius:16px;background:#0b1a44;touch-action:none;cursor:grab}
+input[type=range]{width:100%;accent-color:#ffc400;height:30px}
+.photorow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.photorow canvas{border-radius:50%;border:3px solid #ffc400}
+.photorow .file{position:relative;overflow:hidden}.photorow .file input{position:absolute;inset:0;opacity:0}
+.photorow small{flex-basis:100%;opacity:.65;font-size:11px}
+
 </style>
 </head>
 <body>
@@ -238,6 +245,17 @@ input[type=color]{width:100%;height:44px;border:0;border-radius:12px;background:
   </div>
 </div>
 
+<!-- BILDE-UTSNITT -->
+<div id="crop" class="modal">
+  <div class="box">
+    <h2 data-t="cropTitle">Plasser ansiktet i sirkelen</h2>
+    <p class="note" data-t="cropHelp" style="padding:0;margin:0"></p>
+    <canvas id="cropCv" width="560" height="560"></canvas>
+    <label><span data-t="zoom">Zoom</span><input type="range" id="cropZoom" min="1" max="4" step="0.01" value="1"></label>
+    <div class="row2"><button class="btn" id="cropCancel" data-t="cancel">Avbryt</button><button class="btn go" id="cropOk" data-t="usePhoto">Bruk bildet</button></div>
+  </div>
+</div>
+
 <!-- INNSTILLINGER -->
 <div id="settings" class="modal">
   <div class="box">
@@ -285,6 +303,9 @@ const I18N = {
     hNone: 'Ingen', hShort: 'Kort', hSpiky: 'Pigger', hMohawk: 'Hanekam', hCurly: 'Krøller', hPony: 'Hestehale', hBuns: 'Knuter', hLong: 'Langt', hBraids: 'Fletter', hBun: 'Knute',
     hatNisse: 'Nisselue', hatBeanie: 'Lue', hatCap: 'Caps', hatBand: 'Pannebånd',
     beardNone: 'Nei', beardYes: 'Ja', beardWhite: 'Nisseskjegg',
+    photo: 'Ditt ansikt', addPhoto: '📷 Velg bilde av deg selv', changePhoto: '📷 Bytt bilde', removePhoto: 'Fjern bilde',
+    cropTitle: 'Plasser ansiktet i sirkelen', cropHelp: 'Dra bildet og bruk glidebryteren for å zoome.', usePhoto: 'Bruk bildet', zoom: 'Zoom',
+    photoNote: 'Bildet lagres bare på denne enheten.',
   },
   en: {
     title1: 'ANDEBU', title2: 'CURL MANIA', subtitle: 'Penalties & free kicks',
@@ -317,6 +338,9 @@ const I18N = {
     hNone: 'None', hShort: 'Short', hSpiky: 'Spiky', hMohawk: 'Mohawk', hCurly: 'Curly', hPony: 'Ponytail', hBuns: 'Buns', hLong: 'Long', hBraids: 'Braids', hBun: 'Bun',
     hatNisse: 'Santa hat', hatBeanie: 'Beanie', hatCap: 'Cap', hatBand: 'Headband',
     beardNone: 'No', beardYes: 'Yes', beardWhite: 'Santa beard',
+    photo: 'Your face', addPhoto: '📷 Choose a photo of yourself', changePhoto: '📷 Change photo', removePhoto: 'Remove photo',
+    cropTitle: 'Fit your face in the circle', cropHelp: 'Drag the photo and use the slider to zoom.', usePhoto: 'Use photo', zoom: 'Zoom',
+    photoNote: 'The photo is only saved on this device.',
   }
 };
 let LANG = 'no';
@@ -626,7 +650,7 @@ function drawChar(ctx, c, X, Y, s, o) {
   x.save(); x.translate(X, Y); x.scale(s, s);
   // skygge
   if (!o.noShadow) { x.fillStyle = 'rgba(0,0,0,.28)'; x.beginPath(); x.ellipse(0, 0, .42 + tw * .3, .1, 0, 0, 7); x.fill(); }
-  x.translate(0, -(o.lift || 0) - (P.bob || 0));
+  const kn = P.kneel || 0; x.translate(0, -(o.lift || 0) - (P.bob || 0) + kn * .3);
   if (o.rot) { x.translate(0, -.7); x.rotate(o.rot); x.translate(0, .7); }
   if (o.flipX) x.scale(-1, 1);
   const skin = c.skin, skinD = shade(skin, -.18), hipY = -.62, shY = -1.02;
@@ -636,12 +660,23 @@ function drawChar(ctx, c, X, Y, s, o) {
 
   // hår bak (front-visning)
   if (!back) hairBack(x, c);
+  const crying = o.mood === 'cry';
   // troll-hale
   if (c.troll && back) { limb(x, 0, -.6, .25, -.25, .05, skinD); x.fillStyle = c.hairCol; x.beginPath(); x.arc(.27, -.22, .07, 0, 7); x.fill(); }
 
   // bein
   const hx = tw * .24;
   const drawLeg = (side, L) => {
+    if (kn > .5) { // knelende: lår ned til kneet på bakken, legg bakover (skjult)
+      const sx = side * hx, kx = sx + side * .07, ky = -.02 - .3;
+      limb(x, sx, hipY + .05, kx, ky, lw * 1.05, skin);
+      if (back) { // leggene ligger mot oss: sko-sålene synlige
+        limb(x, kx, ky, kx + side * .03, ky + .2, lw * 1.08, sock);
+        x.fillStyle = kit.boot || '#1a1a1a'; x.beginPath(); x.ellipse(kx + side * .03, ky + .26, lw * .62, .085, 0, 0, 7); x.fill();
+        x.fillStyle = '#d9d9d9'; for (let s2 = -1; s2 <= 1; s2++) { x.beginPath(); x.arc(kx + side * .03 + s2 * .035, ky + .26, .014, 0, 7); x.fill(); }
+      } else { x.fillStyle = sock; x.beginPath(); x.ellipse(kx, ky + .02, lw * .6, .05, 0, 0, 7); x.fill(); }
+      return;
+    }
     const sx = side * hx, fx = sx + L.dx * side + side * .02, fy = -.02 - L.lift;
     const kx = (sx + fx) / 2 + side * .03, ky = (hipY + fy) / 2 - L.lift * .2;
     limb2(x, sx, hipY + .05, kx, ky, fx, fy - .12, lw, skin);
@@ -661,8 +696,9 @@ function drawChar(ctx, c, X, Y, s, o) {
   // armer bak torso (rygg-visning tegnes etter)
   const drawArm = (side, ang) => {
     const sx = side * (tw * .5 - .02), sy = shY + .06; const L = .4;
-    const ex = sx + Math.sin(ang) * side * L * .5, ey = sy + Math.cos(ang) * L * .5;
-    const hx2 = sx + Math.sin(ang) * side * L, hy2 = sy + Math.cos(ang) * L;
+    let ex = sx + Math.sin(ang) * side * L * .5, ey = sy + Math.cos(ang) * L * .5;
+    let hx2 = sx + Math.sin(ang) * side * L, hy2 = sy + Math.cos(ang) * L;
+    if (P.cry) { ex = sx + side * .14; ey = sy + .16; hx2 = side * .12; hy2 = -1.3; }
     const sleeveCol = (kit.pat === 'sleeves') ? shirt2 : shirt;
     limb2(x, sx, sy, ex, ey, hx2, hy2, lw * .92, skin);
     limb(x, sx, sy, sx + (ex - sx) * .7, sy + (ey - sy) * .7, lw * 1.12, kit.gk ? shirt : sleeveCol);
@@ -711,10 +747,23 @@ function drawChar(ctx, c, X, Y, s, o) {
   x.fillStyle = skinD; x.beginPath(); x.ellipse(-hr + .01, hy + .02, .06, .08, 0, 0, 7); x.ellipse(hr - .01, hy + .02, .06, .08, 0, 0, 7); x.fill();
   const hg = x.createRadialGradient(-.08, hy - .1, .05, 0, hy, hr * 1.1); hg.addColorStop(0, shade(skin, .12)); hg.addColorStop(1, skinD);
   x.fillStyle = hg; x.beginPath(); x.ellipse(0, hy, hr, hr * 1.04, 0, 0, 7); x.fill();
-  if (!back) face(x, c, hy, o);
+  const ph = !back && c.photo ? photoImg(c.photo) : null;
+  if (ph) {
+    x.save(); x.beginPath(); x.ellipse(0, hy, hr, hr * 1.04, 0, 0, 7); x.clip();
+    x.drawImage(ph, -hr, hy - hr * 1.04, hr * 2, hr * 2.08);
+    const sg = x.createRadialGradient(-.05, hy - .05, hr * .55, 0, hy, hr * 1.05); sg.addColorStop(0, 'rgba(0,0,0,0)'); sg.addColorStop(1, 'rgba(0,0,0,.28)'); x.fillStyle = sg; x.fillRect(-hr, hy - hr * 1.1, hr * 2, hr * 2.2);
+    x.restore();
+    x.strokeStyle = 'rgba(0,0,0,.25)'; x.lineWidth = .012; x.beginPath(); x.ellipse(0, hy, hr, hr * 1.04, 0, 0, 7); x.stroke();
+  } else if (!back) face(x, c, hy, o);
   hairFront(x, c, hy, hr, back);
-  if (c.beard && !back) beard(x, c, hy);
+  if (c.beard && !back && !ph) beard(x, c, hy);
   hat(x, c, hy, hr, back, kit);
+  if (crying) tears(x, hy, o.t || 0, back, !!ph);
+  if (P.cry && !back) for (const side of [-1, 1]) { // hendene foran ansiktet
+    const sx = side * (tw * .5 - .02), ex = sx + side * .14, ey = shY + .22, hx2 = side * .12, hy2 = -1.3;
+    limb(x, ex, ey, hx2, hy2, lw * .92, skin); const gl = kit.gk ? (kit.glove || '#fff') : skin; x.fillStyle = gl; x.beginPath(); x.arc(hx2, hy2, kit.gk ? .085 : .065, 0, 7); x.fill();
+    x.strokeStyle = 'rgba(0,0,0,.15)'; x.lineWidth = .01; x.stroke();
+  }
   x.restore();
 }
 
@@ -764,8 +813,26 @@ function hairFront(x, c, hy, hr, back) {
   // glans
   x.fillStyle = 'rgba(255,255,255,.22)'; x.beginPath(); x.ellipse(-.08, hy - hr * .82, .1, .035, -.3, 0, 7); x.fill();
 }
+function tears(x, hy, t, back, photo) {
+  // tårestriper og dråper som spruter
+  if (!back) { x.fillStyle = 'rgba(90,170,255,.75)'; for (const sd of [-1, 1]) { x.beginPath(); x.moveTo(sd * .09, hy + .04); x.quadraticCurveTo(sd * .12, hy + .2, sd * .1, hy + .3); x.lineTo(sd * .14, hy + .3); x.quadraticCurveTo(sd * .17, hy + .2, sd * .14, hy + .04); x.fill(); } }
+  for (let i = 0; i < 8; i++) {
+    const sd = i % 2 ? 1 : -1, ph = ((t * 1.6 + i * .27) % 1);
+    const dx = sd * (.14 + ph * .45), dy = hy + .02 - Math.sin(ph * Math.PI) * .2 + ph * ph * .35;
+    x.globalAlpha = 1 - ph; x.fillStyle = '#5ab0ff'; x.beginPath(); x.ellipse(dx, dy, .028, .04, sd * .6, 0, 7); x.fill(); x.globalAlpha = 1;
+  }
+}
 function face(x, c, hy, o) {
   const mood = o.mood || 'focus';
+  if (mood === 'cry') {
+    const eyeY = hy + .02; x.strokeStyle = '#2b1d14'; x.lineWidth = .028; x.lineCap = 'round';
+    for (const sd of [-1, 1]) { x.beginPath(); x.moveTo(sd * .17, eyeY - .01); x.quadraticCurveTo(sd * .11, eyeY + .04, sd * .05, eyeY - .01); x.stroke(); }
+    const bc = c.hair === 'none' || c.hairCol === '#d9d9d9' || c.hairCol === '#eeeeee' ? shade(c.skin, -.45) : shade(c.hairCol, -.2);
+    x.strokeStyle = bc; x.lineWidth = .03; x.beginPath(); x.moveTo(-.17, eyeY - .09); x.lineTo(-.06, eyeY - .13); x.moveTo(.17, eyeY - .09); x.lineTo(.06, eyeY - .13); x.stroke();
+    if (c.beard !== 'white') { x.fillStyle = '#5a1a1a'; x.beginPath(); x.moveTo(-.08, hy + .24); x.quadraticCurveTo(0, hy + .1, .08, hy + .24); x.quadraticCurveTo(0, hy + .2, -.08, hy + .24); x.fill(); }
+    x.fillStyle = 'rgba(255,100,110,.4)'; x.beginPath(); x.ellipse(-.17, hy + .1, .05, .03, 0, 0, 7); x.ellipse(.17, hy + .1, .05, .03, 0, 0, 7); x.fill();
+    return;
+  }
   const eyeY = hy + .02, ex = .11;
   // øyne
   for (const sd of [-1, 1]) {
@@ -826,6 +893,13 @@ function hat(x, c, hy, hr, back, kit) {
   }
 }
 
+// egne ansiktsbilder
+const PHOTOS = new Map(); let onPhotoLoad = null;
+function photoImg(src) {
+  let im = PHOTOS.get(src);
+  if (!im) { im = new Image(); im.onload = () => { onPhotoLoad && onPhotoLoad(); }; im.src = src; PHOTOS.set(src, im); }
+  return im.complete && im.naturalWidth ? im : null;
+}
 // liten portrett-tegning (kort/ikon)
 function drawPortrait(canvas, c, kit, mood, bg) {
   const x = canvas.getContext('2d'), w = canvas.width, h = canvas.height; x.clearRect(0, 0, w, h);
@@ -1397,6 +1471,7 @@ function keeperDive(tx, ty, dur, delay) {
 }
 function updateKeeper(dt) {
   const k = G.keeper; k.t += dt;
+  if (G.phase === 'result' && G.ball.res === 'goal' && G.phaseT > .8) { k.state = 'kneel'; k.rot = lerp(k.rot, 0, Math.min(1, dt * 6)); k.lift = lerp(k.lift, 0, Math.min(1, dt * 6)); k.mood = 'cry'; return; }
   if (k.state === 'ready') { k.x = k.x0 + Math.sin(G.t * 2.2) * .12; k.rot = 0; k.lift = 0; return; }
   if (k.state === 'dive' && k.dive) {
     const d = k.dive; if (G.t < d.t0) return;
@@ -1664,16 +1739,17 @@ function drawShooter() {
   if (sh.state === 'run') { const ph = Math.sin(sh.t * 18); pose = { legL: { dx: 0, lift: Math.max(0, ph) * .2 }, legR: { dx: 0, lift: Math.max(0, -ph) * .2 }, armL: .3 + ph * .4, armR: .3 - ph * .4, bob: Math.abs(ph) * .04 }; }
   else if (sh.state === 'kick') { const k = clamp(sh.t / .35, 0, 1); pose = { legL: { dx: 0, lift: 0 }, legR: { dx: -.08, lift: k < .3 ? .15 + k : .45 * (1 - (k - .3) * .6) }, armL: 1.3, armR: .7, bob: 0 }; if (sh.t > 1) sh.state = 'idle'; }
   else if (sh.state === 'celebrate') { const j = Math.abs(Math.sin(sh.t * 7)); pose = { armL: 2.8, armR: 2.8, legL: { dx: .05, lift: j * .05 }, legR: { dx: .05, lift: j * .05 } }; lift = j * .18; }
-  else if (sh.state === 'sad') pose = { armL: 2.45, armR: 2.45, bob: 0 };
+  else if (sh.state === 'sad') { if (G.phaseT > .45) { const sob = Math.abs(Math.sin(G.t * 9)) * .02; pose = { kneel: 1, cry: 1, bob: sob }; sh.mood = 'cry'; } else pose = { armL: 2.45, armR: 2.45, bob: 0 }; }
   const view = 'back';
-  drawChar(R.ctx, G.shooterChar, p.x, p.y, p.s, { view, kit: G.shooterKit, mood: sh.mood, pose, lift });
+  drawChar(R.ctx, G.shooterChar, p.x, p.y, p.s, { view, kit: G.shooterKit, mood: sh.mood, pose, lift, t: G.t });
 }
 function drawKeeper() {
   const k = G.keeper, p = proj([k.x, 0, KZ]); if (!p) return;
   let pose = { legL: { dx: .1, lift: 0 }, legR: { dx: .1, lift: 0 }, armL: 1.25 + Math.sin(G.t * 3) * .1, armR: 1.25 + Math.sin(G.t * 3 + 1) * .1, bob: Math.abs(Math.sin(G.t * 4.4)) * .02 };
   if (k.state === 'dive' && k.dive && G.t >= k.dive.t0) pose = { legL: { dx: .06, lift: .05 }, legR: { dx: .1, lift: .12 }, armL: 2.95, armR: 2.95 };
   if (G.phase === 'result' && G.keeper.mood === 'shout' && Math.abs(k.rot) < .3) { const j = Math.abs(Math.sin(G.t * 7)); pose = { armL: 2.8, armR: 2.8 }; k.lift = j * .15; }
-  drawChar(R.ctx, G.keeperChar, p.x, p.y, p.s, { view: 'front', kit: G.keeperKit, mood: k.mood, pose, rot: k.rot, lift: k.lift });
+  if (k.state === 'kneel' && Math.abs(k.rot) < .25) pose = { kneel: 1, cry: 1, bob: Math.abs(Math.sin(G.t * 9)) * .02 };
+  drawChar(R.ctx, G.keeperChar, p.x, p.y, p.s, { view: 'front', kit: G.keeperKit, mood: k.mood, pose, rot: k.rot, lift: k.lift, t: G.t });
 }
 
 // ============ UI: menyer, HUD, toppliste ============
@@ -1816,7 +1892,7 @@ function stepField(b) {
 let ED = null;
 function openCreator(existing) {
   ED = existing ? JSON.parse(JSON.stringify(existing)) : { id: 'c' + Date.now(), custom: true, name: '', girl: Math.random() < .5, skin: SKINS[1], hair: 'short', hairCol: HAIRCOLS[1], body: 'normal', beard: '', hat: 'none', num: Math.floor(rnd(2, 30)), st: { power: 6, accuracy: 6, curve: 6, reflex: 6, reach: 6 } };
-  if (!existing && ED.girl) ED.hair = 'pony';
+  if (!existing && ED.girl) ED.hair = 'pony'; ED.hadPhoto = !!ED.photo;
   $('#creator').classList.add('on'); $('#cDel').style.display = existing ? '' : 'none'; renderCreator();
 }
 const BUDGET = 32;
@@ -1827,6 +1903,14 @@ function renderCreator() {
   nm.innerHTML = `<label>${t('namePh')}<input id="cName" maxlength="14" value="${(e.name || '').replace(/"/g, '')}" placeholder="${t('namePh')}"></label><label>${t('number')}<input id="cNum" type="number" min="1" max="99" value="${e.num}"></label>`;
   body.appendChild(nm);
   $('#cName').oninput = ev => { e.name = ev.target.value; drawCPrev(); }; $('#cNum').oninput = ev => { e.num = clamp(+ev.target.value || 1, 1, 99); drawCPrev(); };
+  // eget ansikt
+  const pw = document.createElement('div'); pw.innerHTML = `<div class="lbl">${t('photo')}</div>`; const pr = document.createElement('div'); pr.className = 'photorow';
+  if (e.photo) { const pc = document.createElement('canvas'); pc.width = pc.height = 112; pc.style.width = pc.style.height = '56px'; const dr = () => pc.getContext('2d').drawImage(PHOTOS.get(e.photo), 0, 0, 112, 112); if (photoImg(e.photo)) dr(); else PHOTOS.get(e.photo).addEventListener('load', dr); pr.appendChild(pc); }
+  const fl = document.createElement('label'); fl.className = 'btn sm file'; fl.innerHTML = `<span>${e.photo ? t('changePhoto') : t('addPhoto')}</span><input type="file" accept="image/*">`;
+  fl.querySelector('input').onchange = ev => { const f = ev.target.files[0]; if (f) openCrop(f); ev.target.value = ''; }; pr.appendChild(fl);
+  if (e.photo) { const rm = document.createElement('button'); rm.className = 'btn sm danger'; rm.textContent = t('removePhoto'); rm.onclick = () => { delete e.photo; renderCreator(); }; pr.appendChild(rm); }
+  const nt = document.createElement('small'); nt.textContent = t('photoNote'); pr.appendChild(nt);
+  pw.appendChild(pr); body.appendChild(pw);
   chips(t('gender'), ['girl', 'boy'], e.girl ? 'girl' : 'boy', v => e.girl = v === 'girl', (bt, v) => bt.textContent = v === 'girl' ? '👧 ' + t('girl') : '👦 ' + t('boy'));
   chips(t('skin'), SKINS, e.skin, v => e.skin = v, (bt, v) => { bt.className += ' sw'; bt.style.background = v; });
   chips(t('hair'), HAIRSTYLES, e.hair, v => e.hair = v, (bt, v) => bt.textContent = t(HAIRKEYS[v]));
@@ -1854,11 +1938,41 @@ function drawCPrev() {
 }
 function saveCreator() {
   const e = ED; if (!e.name.trim()) e.name = LANG === 'en' ? 'Player' : 'Spiller'; e.custom = true; e.cheeks = true; e.nisse = e.beard === 'white' && e.hat === 'nisse';
-  const i = CUSTOM.findIndex(c => c.id === e.id); if (i >= 0) CUSTOM[i] = e; else CUSTOM.push(e); LS.set('konk_custom', CUSTOM);
+  delete e.hadPhoto; const i = CUSTOM.findIndex(c => c.id === e.id); if (i >= 0) CUSTOM[i] = e; else CUSTOM.push(e); LS.set('konk_custom', CUSTOM);
   if (CHARSIDE === 'my') CFG.myChar = e; else CFG.oppChar = e;
   $('#creator').classList.remove('on'); renderStep();
 }
 function deleteCreator() { CUSTOM = CUSTOM.filter(c => c.id !== ED.id); LS.set('konk_custom', CUSTOM); if (CFG.myChar.id === ED.id) CFG.myChar = ROSTER[1]; if (CFG.oppChar.id === ED.id) CFG.oppChar = ROSTER[0]; $('#creator').classList.remove('on'); renderStep(); }
+
+// ---------- bilde-utsnitt ----------
+const CROP = { img: null, zoom: 1, ox: 0, oy: 0, drag: null };
+function openCrop(file) {
+  const rd = new FileReader();
+  rd.onload = () => { const im = new Image(); im.onload = () => {
+    // krymp store bilder
+    const mx = 1200, sc = Math.min(1, mx / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width * sc); c.height = Math.round(im.height * sc); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    CROP.img = c; CROP.zoom = 1; CROP.ox = 0; CROP.oy = 0; $('#cropZoom').value = 1; $('#crop').classList.add('on'); drawCrop(); };
+    im.src = rd.result; };
+  rd.readAsDataURL(file);
+}
+function cropGeom(size) { const im = CROP.img, base = size / Math.min(im.width, im.height), s = base * CROP.zoom; return { s, x: size / 2 - im.width * s / 2 + CROP.ox * size, y: size / 2 - im.height * s / 2 + CROP.oy * size }; }
+function drawCrop() {
+  const cv = $('#cropCv'), x = cv.getContext('2d'), S = cv.width; x.clearRect(0, 0, S, S); if (!CROP.img) return;
+  const g = cropGeom(S); x.drawImage(CROP.img, g.x, g.y, CROP.img.width * g.s, CROP.img.height * g.s);
+  x.fillStyle = 'rgba(5,12,32,.6)'; x.beginPath(); x.rect(0, 0, S, S); x.moveTo(S / 2 + S * .42, S / 2); x.ellipse(S / 2, S / 2, S * .42, S * .44, 0, 0, Math.PI * 2); x.fill('evenodd');
+  x.strokeStyle = '#ffc400'; x.lineWidth = 6; x.beginPath(); x.ellipse(S / 2, S / 2, S * .42, S * .44, 0, 0, 7); x.stroke();
+}
+function finishCrop() {
+  const out = document.createElement('canvas'), N = 256; out.width = out.height = N; const x = out.getContext('2d');
+  // samme utsnitt som sirkelen (S*.84 bred, S*.88 høy) skalert til N
+  const S = 560, g = cropGeom(S), bx = S * .08, by = S * .06, bw = S * .84, bh = S * .88;
+  x.drawImage(CROP.img, (g.x - bx) * N / bw, (g.y - by) * N / bh, CROP.img.width * g.s * N / bw, CROP.img.height * g.s * N / bh);
+  // hudfarge fra midten av bildet
+  try { const d = x.getImageData(N * .35, N * .5, N * .3, N * .2).data; let r = 0, gg = 0, b = 0, n = 0; for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; n++; } ED.skin = '#' + [r, gg, b].map(v => Math.round(v / n).toString(16).padStart(2, '0')).join(''); } catch (e) {}
+  ED.photo = out.toDataURL('image/jpeg', .85);
+  if (!ED.hadPhoto) { ED.hair = 'none'; ED.hat = ED.hat || 'none'; ED.beard = ''; ED.hadPhoto = true; }
+  $('#crop').classList.remove('on'); renderCreator();
+}
 
 // ---------- HUD ----------
 function hudInit() {
@@ -1902,7 +2016,7 @@ function uiResult() {
   $('#rPts').textContent = G.points;
   $('#rDots').innerHTML = G.res.map(r => `<i class="${r ? 'g' : 'r'}"></i>`).join('');
   const av = $('#rAv'); av.innerHTML = ''; const c = document.createElement('canvas'); c.width = 240; c.height = 320; c.style.width = '120px'; c.style.height = '160px';
-  drawFull(c, G.cfg.myChar, keeper ? G.keeperKit : G.shooterKit, goodN >= 3 ? 'shout' : 'sad'); av.appendChild(c);
+  if (goodN >= 3) drawFull(c, G.cfg.myChar, keeper ? G.keeperKit : G.shooterKit, 'shout'); else { const x2 = c.getContext('2d'); drawChar(x2, G.cfg.myChar, 120, 310, 160, { view: 'front', kit: keeper ? G.keeperKit : G.shooterKit, mood: 'cry', pose: { kneel: 1, cry: 1 }, t: .3 }); } av.appendChild(c);
   $('#rName').value = LS.get('konk_lastname', G.cfg.myChar.name); $('#rSave').disabled = false; $('#rSave').textContent = t('save');
   show('result');
   if (goodN >= 3) SFX.cheer(true);
@@ -1961,6 +2075,14 @@ function boot() {
   $('#ownFile').onchange = e => { if (e.target.files.length) { addOwnSongs(Array.from(e.target.files)); renderSettings(); } };
   $('#btnBack').onclick = () => { SFX.click(); if (STEP === 0) show('menu'); else { STEP--; renderStep(); } };
   $('#btnNext').onclick = () => { SFX.click(); if (STEP < STEPS.length - 1) { STEP++; renderStep(); } else startGame(); };
+  onPhotoLoad = () => { if ($('#creator').classList.contains('on')) drawCPrev(); else if ($('#setup').classList.contains('on')) renderStep(); };
+  CUSTOM.forEach(c => c.photo && photoImg(c.photo));
+  const ccv = $('#cropCv');
+  ccv.addEventListener('pointerdown', ev => { ccv.setPointerCapture(ev.pointerId); CROP.drag = [ev.clientX, ev.clientY, CROP.ox, CROP.oy]; });
+  ccv.addEventListener('pointermove', ev => { if (!CROP.drag) return; const w = ccv.clientWidth; CROP.ox = CROP.drag[2] + (ev.clientX - CROP.drag[0]) / w; CROP.oy = CROP.drag[3] + (ev.clientY - CROP.drag[1]) / w; drawCrop(); });
+  ccv.addEventListener('pointerup', () => CROP.drag = null);
+  $('#cropZoom').oninput = ev => { CROP.zoom = +ev.target.value; drawCrop(); };
+  $('#cropOk').onclick = finishCrop; $('#cropCancel').onclick = () => $('#crop').classList.remove('on');
   $('#cSave').onclick = saveCreator; $('#cCancel').onclick = () => $('#creator').classList.remove('on'); $('#cDel').onclick = deleteCreator;
   $('#topBack').onclick = () => show('menu');
   $('#rSave').onclick = saveScore; $('#rAgain').onclick = () => startGame(); $('#rMenu').onclick = () => { show('menu'); drawLineup(); };
